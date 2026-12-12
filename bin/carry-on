@@ -1,0 +1,253 @@
+#!/bin/bash
+# carry-on: the command line for Carry-on. Run with no arguments for help.
+LIB="$(cd "$(dirname "$(readlink -f "$0")")/../libexec" && pwd)"
+# shellcheck source=../libexec/common.sh
+. "$LIB/common.sh"
+
+die() { echo "carry-on: $*" >&2; exit 1; }
+num() { [[ $1 =~ ^[0-9]{1,3}$ ]] || die "expected minutes (1-999), got '$1'"; }
+
+usage() {
+  cat <<EOF
+usage: carry-on <command>
+  status [--json]        awake state, sessions, battery and temperatures
+  timer <min>            one-off idle timer (default ${IDLE_MINUTES}), reset when the Mac sleeps
+  keep [min]             keep awake for min (default 120) even with no session
+  off                    cancel keep
+  pause | resume         hold or release Claude's tool calls to cool down
+  keepgoing              silence heat alerts and auto-pause for 15 min
+  sleep                  restore sleep and sleep now
+  run <project> [prompt] start claude --remote-control in tmux for a listed project
+  rc on|off|status       Remote Control for every local session (off restores your old setting)
+  rc ensure              start missing Remote Control servers for RC_PROJECTS (ctl does this)
+  cloud [check]          list (or fetch and alert about) branches from Claude Code on the web
+  cloud get <project> <branch>  check a cloud branch out into its own git worktree
+  send ideas|control <text>  sign and post to your inbox (for testing, or from another computer)
+  doctor [--live]        check the install; --live also flips the flag and reads it back
+EOF
+}
+
+sessions_json() {
+  local t; t=$(now)
+  for f in "$CO"/sessions/*; do
+    [ -f "$f" ] || continue
+    read_session "$f"
+    jq -nc --arg id "${f##*/}" --arg s "$S_STATE" --argjson age $((t - ${S_TS:-t})) --arg pid "$S_PID" --arg r "$S_RESET" \
+      '{id: $id[0:8], state: $s, age_s: $age, pid: ($pid | tonumber? // null), limit_reset: ($r | tonumber? // null)}'
+  done | jq -sc .
+}
+
+cmd_status() {
+  local hb age j st0 st1
+  read_heat
+  { read -r st0; read -r st1; } 2>/dev/null < "$CO/status"
+  hb=$(cat "$CO/heartbeat" 2>/dev/null); age=-1; [ -n "$hb" ] && age=$(( $(now) - hb ))
+  j=$(jq -n --arg awake "$(sleep_disabled)" --arg why "${st1:-unknown}" \
+    --argjson sessions "$(sessions_json)" --arg pct "$(batt_pct)" \
+    --arg ac "$(on_ac && echo true || echo false)" --arg bt "$BT" --arg ct "$CT" --arg pr "$PR" \
+    --arg lid "$(lid_closed && echo true || echo false)" --arg heat "$HEAT" \
+    --arg paused "$(cat "$CO/cooldown" 2>/dev/null)" --arg imin "$(idle_minutes)" --argjson hb "$age" \
+    --argjson queued "$(find "$CO/queue" -type f 2>/dev/null | wc -l | tr -d ' ')" \
+    --arg rc "$(jq -r '.remoteControlAtStartup // false' "$HOME/.claude/settings.json" 2>/dev/null)" \
+    --arg rcs "$(tmux ls -F '#{session_name}' 2>/dev/null | grep '^rc-' | tr '\n' ' ')" '
+    {awake: ($awake == "1"), reason: $why, heartbeat_age_s: $hb, sessions: $sessions,
+     battery_pct: ($pct | tonumber? // null), on_ac: ($ac == "true"), lid_closed: ($lid == "true"),
+     battery_temp_c: ($bt | tonumber? // null), cpu_temp_c: ($ct | tonumber? // null),
+     thermal_pressure: ($pr | tonumber? // null),
+     heat: (["normal","warm","hot","critical"][$heat | tonumber]),
+     paused: (if $paused == "" then false else $paused end), idle_minutes: ($imin | tonumber), ideas_queued: $queued,
+     remote_control_all_sessions: ($rc == "true"), rc_servers: ($rcs | split(" ") | map(select(. != "")))}')
+  if [ "$1" = --json ]; then echo "$j"; return; fi
+  echo "$j" | jq -r '
+    "\(if .awake then "AWAKE (lid-closed sleep off)" else "normal sleep" end): \(.reason)",
+    "battery \(.battery_pct // "?")% \(if .on_ac then "on charger" else "on battery" end), \(.battery_temp_c // "?")°C battery, \(.cpu_temp_c // "?")°C CPU, heat \(.heat)",
+    "lid \(if .lid_closed then "closed" else "open" end), idle timer \(.idle_minutes) min\(if .paused then ", PAUSED (\(.paused))" else "" end), heartbeat \(if .heartbeat_age_s < 0 then "never" else "\(.heartbeat_age_s)s ago" end)",
+    (.sessions[] | "  \(.id)  \(.state)  \(.age_s)s ago"),
+    (if (.sessions | length) == 0 then "  no sessions" else empty end),
+    (if .ideas_queued > 0 then "\(.ideas_queued) idea(s) queued" else empty end),
+    "Remote Control for all sessions: \(if .remote_control_all_sessions then "on" else "off" end)\(if (.rc_servers | length) > 0 then ", servers: \(.rc_servers | join(" "))" else "" end)"'
+}
+
+cmd_run() {
+  local name=$1 dir s title; shift
+  dir=$(project_dir "$name") || die "'$name' is not in $PROJECTS"
+  command -v tmux >/dev/null || die "needs tmux: brew install tmux"
+  s=${CO_SESSION:-co-$name-$(date +%H%M%S)} title=${CO_TITLE:-$name}
+  [[ $s =~ ^[A-Za-z0-9_-]+$ && $title =~ ^[A-Za-z0-9\ _-]+$ ]] || die "bad session name"
+  tmux new-session -d -s "$s" -c "$dir" "claude --remote-control '$title'" || die "tmux failed"
+  if [ $# -gt 0 ]; then
+    sleep "${CO_TYPE_DELAY:-6}"   # let claude start before typing
+    local p="$*"
+    tmux send-keys -t "$s" -l "${p//$'\n'/ }" && tmux send-keys -t "$s" Enter   # one line, or Enter would submit early
+  fi
+  log "run $s in $dir"
+  echo "started $s in $dir; open it in the Claude app under Code, or: tmux attach -t $s"
+}
+
+cmd_send() {
+  local topic ts nonce payload auth=()
+  case "$1" in ideas) topic=$NTFY_IDEAS_TOPIC ;; control) topic=$NTFY_CONTROL_TOPIC ;; *) die "usage: carry-on send ideas|control <text>" ;; esac
+  shift; payload="$*"
+  [ -n "$topic" ] && [ "${#INBOX_SECRET}" -ge 32 ] && [ -n "$payload" ] || die "set the topics and INBOX_SECRET (32+ characters) in $CONFIG"
+  ts=$(now); nonce=$(openssl rand -hex 8)
+  [ -n "$NTFY_TOKEN" ] && auth=(-H "Authorization: Bearer $NTFY_TOKEN")
+  printf '%s %s %s\n%s' "$ts" "$nonce" "$(inbox_sig "$topic" "$ts" "$nonce" "$payload")" "$payload" \
+    | curl -fsS -m 10 "${auth[@]}" --data-binary @- "$NTFY_SERVER/$topic" >/dev/null && echo "sent"
+}
+
+SETTINGS="$HOME/.claude/settings.json"
+cmd_rc() {
+  local tmp="$SETTINGS.carry-on.tmp" prev name dir mode
+  case "$1" in
+    on)
+      mkdir -p "$(dirname "$SETTINGS")"; [ -f "$SETTINGS" ] || echo '{}' > "$SETTINGS"
+      # Remember what was there before, once, so "off" can put it back exactly.
+      [ -f "$CO/rc_prev" ] || jq -c 'if has("remoteControlAtStartup") then .remoteControlAtStartup else "unset" end' "$SETTINGS" > "$CO/rc_prev"
+      jq '.remoteControlAtStartup = true' "$SETTINGS" > "$tmp" && mv "$tmp" "$SETTINGS"
+      log "rc on"; echo "Remote Control on for every new local session (open them in the Claude app under Code)" ;;
+    off)
+      [ -f "$SETTINGS" ] || return 0
+      prev=$(cat "$CO/rc_prev" 2>/dev/null || echo '"unset"')
+      if [ "$prev" = '"unset"' ]; then jq 'del(.remoteControlAtStartup)' "$SETTINGS" > "$tmp"
+      else jq --argjson v "$prev" '.remoteControlAtStartup = $v' "$SETTINGS" > "$tmp"; fi
+      mv "$tmp" "$SETTINGS"; rm -f "$CO/rc_prev"; log "rc off"; echo "Remote Control setting restored to: $prev" ;;
+    status) jq -r '"remoteControlAtStartup: \(.remoteControlAtStartup // "unset")"' "$SETTINGS" 2>/dev/null || echo "remoteControlAtStartup: unset"
+      tmux ls 2>/dev/null | grep '^rc-' || echo "no Remote Control servers running" ;;
+    ensure)
+      command -v tmux >/dev/null || return 0
+      mkdir -p "$CO/rc"
+      for name in $RC_PROJECTS; do
+        dir=$(project_dir "$name") || { log "rc: '$name' is not in $PROJECTS"; continue; }
+        tmux has-session -t "=rc-$name" 2>/dev/null && continue
+        [ $(( $(now) - $(mtime "$CO/rc/$name") )) -lt 300 ] && continue   # back off after a failed start
+        touch "$CO/rc/$name"
+        mode=$RC_SPAWN; [ "$mode" = worktree ] && ! git -C "$dir" rev-parse >/dev/null 2>&1 && mode=same-dir
+        [[ $mode =~ ^(same-dir|worktree|session)$ ]] || mode=same-dir
+        # Reattach to the last server for this folder (kept about 4 h), else start a fresh one.
+        tmux new-session -d -s "rc-$name" -c "$dir" "claude remote-control --continue || claude remote-control --name '$name' --spawn $mode"
+        log "rc: server started for $name ($mode)"
+      done ;;
+    *) die "usage: carry-on rc on|off|status|ensure" ;;
+  esac
+}
+
+cloud_projects() { awk -F' *= *' '/^[A-Za-z0-9_-]+ *=/ { print $1 }' "$PROJECTS" 2>/dev/null; }
+cloud_branches() {   # [format]
+  git -C "$1" for-each-ref --format="${2:-%(refname:lstrip=3)}" refs/remotes/origin 2>/dev/null \
+    | awk -v p="$CLOUD_BRANCH_PREFIX" 'index($1, p) == 1' | sort
+}
+cmd_cloud() {
+  local name dir new seen n wt
+  case "$1" in
+    check)
+      mkdir -p "$CO/cloud"
+      for name in $(cloud_projects); do
+        dir=$(project_dir "$name") && git -C "$dir" remote get-url origin >/dev/null 2>&1 || continue
+        GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=10" \
+          git -C "$dir" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 fetch --quiet --prune origin 2>/dev/null || continue
+        seen="$CO/cloud/$name"
+        if [ -f "$seen" ]; then
+          n=$(cloud_branches "$dir" | comm -13 "$seen" - | wc -l | tr -d ' ')
+          [ "$n" -gt 0 ] && notify "$n new cloud branch(es) in $name. Review with: carry-on cloud"
+        fi
+        cloud_branches "$dir" > "$seen"
+      done ;;
+    get)
+      dir=$(project_dir "$2") || die "'$2' is not in $PROJECTS"
+      git -C "$dir" check-ref-format --branch "$3" >/dev/null 2>&1 && [ -n "$3" ] || die "usage: carry-on cloud get <project> <branch>"
+      git -C "$dir" rev-parse --verify --quiet "origin/$3" >/dev/null || die "no branch origin/$3; run carry-on cloud check"
+      wt="$(dirname "$dir")/$(basename "$dir")-${3//\//-}"
+      git -C "$dir" worktree add --track -b "$3" "$wt" "origin/$3" 2>/dev/null || git -C "$dir" worktree add "$wt" "$3" || die "worktree failed"
+      echo "checked out in $wt (your working copy is untouched). Review before merging; never auto-merge."
+      echo "Or pull the cloud session itself onto this Mac: cd $dir && claude --teleport" ;;
+    ""|list)
+      for name in $(cloud_projects); do
+        dir=$(project_dir "$name") || continue
+        new=$(cloud_branches "$dir" '%(refname:lstrip=3)  %(committerdate:relative)')
+        [ -n "$new" ] && printf '%s\n%s\n' "$name:" "$(sed 's/^/  /' <<< "$new")"
+      done
+      echo "Check one out with: carry-on cloud get <project> <branch>" ;;
+    *) die "usage: carry-on cloud [list|check|get <project> <branch>]" ;;
+  esac
+}
+
+ok() { printf '  ok    %s\n' "$*"; }
+bad() { printf '  FAIL  %s\n' "$*"; fails=$((fails + 1)); }
+warn() { printf '  warn  %s\n' "$*"; }
+
+cmd_doctor() {
+  fails=0
+  local v hb owner
+  [ "$(uname -m)" = arm64 ] && ok "Apple Silicon" || warn "not Apple Silicon (untested)"
+  v=$(sw_vers -productVersion); [ "${v%%.*}" -ge 13 ] && ok "macOS $v" || bad "macOS $v, needs 13 or later"
+  command -v jq >/dev/null && ok "jq" || bad "jq missing"
+  v=$(claude --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+  if [ -z "$v" ]; then bad "claude not found"
+  elif [ "$(printf '%s\n2.1.51\n' "$v" | sort -V | head -1)" = 2.1.51 ]; then ok "Claude Code $v (Remote Control needs 2.1.51+)"
+  else bad "Claude Code $v, Remote Control needs 2.1.51+"; fi
+  sudo -n -l /usr/bin/pmset -a disablesleep 1 >/dev/null 2>&1 && sudo -n -l /usr/bin/pmset -a disablesleep 0 >/dev/null 2>&1 \
+    && ok "sudoers rule" || bad "sudoers rule missing (/etc/sudoers.d/carry-on)"
+  launchctl print "gui/$(id -u)/local.carry-on.ctl" >/dev/null 2>&1 && ok "controller agent loaded" || bad "controller agent not loaded"
+  launchctl print system/local.carry-on.watchdog >/dev/null 2>&1 && ok "watchdog daemon loaded" || bad "watchdog daemon not loaded"
+  for f in /usr/local/libexec/carry-on /usr/local/libexec/carry-on/watchdog.sh /Library/LaunchDaemons/local.carry-on.watchdog.plist; do
+    owner=$(stat -f '%Su:%Sg %Lp' "$f" 2>/dev/null)
+    case "$owner" in root:wheel\ 755|root:wheel\ 644) ok "$f $owner" ;; *) bad "$f should be root:wheel and not writable by you (is: ${owner:-missing})" ;; esac
+  done
+  hb=$(cat "$CO/heartbeat" 2>/dev/null)
+  [ $(( $(now) - ${hb:-0} )) -lt 90 ] && ok "heartbeat fresh" || bad "heartbeat stale or missing"
+  grep -q '/.carry-on/libexec/hook.sh' "$HOME/.claude/settings.json" 2>/dev/null && ok "hooks in ~/.claude/settings.json" || bad "hooks not registered"
+  [ -n "$(batt_temp)" ] && ok "battery temperature $(batt_temp)°C" || bad "battery temperature unreadable (treated as Warm, no long timers)"
+  [ -n "$(pressure)" ] && ok "thermal pressure readable" || warn "thermal pressure unreadable"
+  command -v macmon >/dev/null && ok "macmon (CPU temperature)" || warn "macmon not installed (optional: brew install macmon)"
+  v=$(pgrep -ilf 'lidnight|amphetamine|clamdown|sleepless|lidwork|lidawake|mac mini mode' | grep -v carry-on)
+  [ -z "$v" ] && ok "no other keep-awake app running" || warn "other keep-awake app running, they share one flag: $v"
+  if [ -n "$NTFY_IDEAS_TOPIC$NTFY_CONTROL_TOPIC" ]; then
+    [ "${#INBOX_SECRET}" -ge 32 ] && ok "inbox secret set" || bad "INBOX_SECRET must be 32+ characters or the inbox stays off"
+    [ "$(stat -f %Lp "$CONFIG" 2>/dev/null)" = 600 ] && ok "config readable only by you" || bad "chmod 600 $CONFIG (it holds the inbox secret)"
+    launchctl print "gui/$(id -u)/local.carry-on.inbox" >/dev/null 2>&1 && ok "inbox agent loaded" || bad "inbox agent not loaded"
+    command -v tmux >/dev/null && ok "tmux" || bad "tmux missing (brew install tmux), ideas can't start"
+  fi
+  [ "$(jq -r '.remoteControlAtStartup // false' "$SETTINGS" 2>/dev/null)" = true ] && ok "Remote Control on for all sessions" \
+    || warn "Remote Control not on for all sessions (carry-on rc on)"
+  v=$(claude --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+  [ -n "$v" ] && [ "$(printf '%s\n2.1.234\n' "$v" | sort -V | head -1)" = 2.1.234 ] && ok "Claude Code reports usage-limit auto-resume (2.1.234+)" \
+    || warn "Claude Code older than 2.1.234: no quota_auto_resume notifications"
+  for v in $RC_PROJECTS $AUTO_CONTINUE_PROJECTS; do project_dir "$v" >/dev/null || bad "'$v' is in the config but not in $PROJECTS"; done
+  [ -z "$RC_PROJECTS$AUTO_CONTINUE_PROJECTS" ] || command -v tmux >/dev/null || bad "tmux missing (brew install tmux)"
+  if [ -n "$HOTSPOT_SSID" ]; then
+    security find-generic-password -s carry-on-hotspot -a "$HOTSPOT_SSID" >/dev/null 2>&1 && ok "hotspot password in Keychain" \
+      || warn "no Keychain item for the hotspot; joining relies on macOS's saved network"
+  fi
+  [ "$(sleep_disabled)" = 1 ] && [ "$(cat "$CO/applied" 2>/dev/null)" != 1 ] && warn "SleepDisabled is 1 but Carry-on did not set it"
+  if [ "$1" = --live ]; then
+    if [ "$(sleep_disabled)" = 1 ]; then warn "flag already on, skipping live test"
+    else
+      echo 1 > "$CO/applied"; sudo -n /usr/bin/pmset -a disablesleep 1 >/dev/null 2>&1; v=$(sleep_disabled)
+      sudo -n /usr/bin/pmset -a disablesleep 0 >/dev/null 2>&1; echo 0 > "$CO/applied"
+      [ "$v" = 1 ] && [ "$(sleep_disabled)" = 0 ] && ok "flag set and cleared (now close the lid with a ping running to confirm)" \
+        || bad "pmset did not report SleepDisabled 1 after setting it on this Mac"
+    fi
+  fi
+  [ "$fails" = 0 ] && echo "all checks passed" || { echo "$fails check(s) failed"; return 1; }
+}
+
+case "$1" in
+  status) cmd_status "$2" ;;
+  timer) num "$2"; echo "$2" > "$CO/idle_minutes"; log "timer $2"; echo "idle timer $2 min until the Mac next sleeps" ;;
+  keep) m=${2:-120}; num "$m"; echo $(( $(now) + m * 60 )) > "$CO/force"; log "keep $m"; echo "keeping awake for $m min" ;;
+  off) rm -f "$CO/force"; log "keep off"; echo "manual keep-awake off" ;;
+  pause) echo manual > "$CO/cooldown"; log "pause"; echo "Claude's tool calls held until resume" ;;
+  resume) rm -f "$CO/cooldown"; touch "$CO/heat_ack"; hard_cont; log "resume"; echo "resumed (heat auto-pause off for 15 min)" ;;
+  keepgoing) touch "$CO/heat_ack"; log "keepgoing"; echo "heat alerts and auto-pause off for 15 min" ;;
+  sleep)
+    rm -f "$CO/force"; echo 0 > "$CO/applied"
+    sudo -n /usr/bin/pmset -a disablesleep 0 >/dev/null 2>&1; log "sleep now"; echo "sleeping"
+    pmset sleepnow >/dev/null ;;
+  run) shift; cmd_run "$@" ;;
+  send) shift; cmd_send "$@" ;;
+  rc) cmd_rc "$2" ;;
+  cloud) shift; cmd_cloud "$@" ;;
+  doctor) cmd_doctor "$2" ;;
+  ""|-h|--help|help) usage ;;
+  *) usage; exit 1 ;;
+esac

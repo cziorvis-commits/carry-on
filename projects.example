@@ -1,0 +1,3 @@
+# Projects that `carry-on run <name>` (and the phone) may start sessions in. Only these folders.
+# name = folder
+# stage-twin = ~/Code/stage-twin

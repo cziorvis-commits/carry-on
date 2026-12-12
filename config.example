@@ -1,0 +1,72 @@
+# Carry-on config: ~/.config/carry-on/config (shell syntax). Every value shown is the default.
+
+# Stay awake this many minutes after the last session goes idle. `carry-on timer N` overrides it
+# once; the override is dropped when the Mac next sleeps.
+IDLE_MINUTES=10
+# An unanswered permission prompt keeps the Mac awake at most this long.
+WAITING_CAP_MIN=30
+# A busy session with no hook activity for this long is released, unless claude's child
+# processes are still using CPU (a long build), up to BUSY_HARD_CAP_H hours.
+BUSY_STALE_MIN=60
+BUSY_HARD_CAP_H=8
+# On battery, let the Mac sleep under this charge (%).
+BATTERY_FLOOR=20
+# 1 = stay awake whenever on the charger, even idle. Desk use only; keep Optimized Battery Charging on.
+CHARGER_MODE=0
+
+# Heat limits in °C. Battery temperature is the main guard; CPU needs macmon and must hold for
+# CPU_SUSTAIN_S seconds. With the lid closed every limit is CLOSED_HEAT_OFFSET lower.
+# Warm = alert, Hot = pause Claude's tool calls, Critical = force sleep. Tune after real runs.
+BATT_NORMAL=38 BATT_WARM=40 BATT_HOT=45 BATT_CRIT=48
+CPU_NORMAL=85 CPU_WARM=90 CPU_HOT=95 CPU_SUSTAIN_S=120
+CLOSED_HEAT_OFFSET=2
+# A paused tool call is denied (Claude told to stop) after this many minutes. 10 at most.
+COOLDOWN_MAX_MIN=10
+
+# Phone alerts via ntfy. Alerts carry only states and numbers. Leave NTFY_TOPIC empty to disable.
+NTFY_SERVER=https://ntfy.sh
+NTFY_TOPIC=
+NTFY_TOKEN=
+# Idea inbox and phone control (off until all three are set). Use two long random topic names,
+# reserved with an access token if your ntfy server supports it. INBOX_SECRET signs every message:
+# make it with `openssl rand -hex 32` and put the same value in your phone Shortcuts.
+# Messages without a valid signature are ignored, so the secret is what stops anyone else running Claude.
+NTFY_IDEAS_TOPIC=
+NTFY_CONTROL_TOPIC=
+INBOX_SECRET=
+# Start a queued idea only on the charger or above this charge (%), with heat Normal and no
+# other idea session running.
+INBOX_MIN_BATTERY=50
+# "closed" = needs-you / done alerts only with the lid shut; "always" = every time.
+ALERTS=closed
+# At most one alert of each type per this many seconds.
+ALERT_GAP_S=300
+
+# Remote Control servers: for each project named here (from the projects file), keep
+# `claude remote-control` running in tmux session rc-<name>, so you can start new sessions in that
+# folder from the Claude app even when nothing is running. Restarted within a minute or so if it
+# stops. Every local session also gets Remote Control through remoteControlAtStartup (carry-on rc on).
+RC_PROJECTS=
+# How sessions you start from the phone are placed: worktree (own git worktree, never touches your
+# uncommitted work; same-dir is used if the folder isn't a git repo), same-dir or session.
+RC_SPAWN=worktree
+
+# Usage limits. While a session is stopped on a limit, stay awake only on the charger and only
+# if the reset is under this many hours away. Weekly limits (reset over 24 h away) only alert.
+LIMIT_AWAKE_H=5
+# Projects where, if Claude didn't resume by itself after the reset, Carry-on types
+# "please continue" into the session (tmux sessions only, once a day at most). Others just alert.
+AUTO_CONTINUE_PROJECTS=
+
+# Cloud fallback: 1 = every 30 min while awake, git fetch each listed project and alert about new
+# branches from Claude Code on the web (names starting with CLOUD_BRANCH_PREFIX).
+CLOUD_WATCH=0
+CLOUD_BRANCH_PREFIX=claude/
+
+# Phone hotspot fallback: if work is running and the internet is gone for 60 s, join this network.
+# Store its password once with:  security add-generic-password -s carry-on-hotspot -a "<name>" -w
+HOTSPOT_SSID=
+
+# 1 = pausing (manual or for heat) also SIGSTOPs the busy tool processes under claude, so a
+# running build stops heating too. claude itself keeps running, so Remote Control stays connected.
+HARD_PAUSE=0

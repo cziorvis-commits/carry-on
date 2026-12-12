@@ -1,0 +1,10 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install shellcheck
+      - run: shellcheck -S error bin/carry-on libexec/*.sh root/watchdog.sh install.sh uninstall.sh swiftbar/*.sh tests/test.sh
+      - run: tests/test.sh
