@@ -57,8 +57,12 @@ step "${SUDO[@]}" install -m 644 -o root -g wheel "$TMP/watchdog.plist" "$DAEMON
 step "${SUDO[@]}" touch /var/run/carry-on.booted   # this is an install, not a boot
 step "${SUDO[@]}" launchctl bootstrap system "$DAEMON"
 
-echo "== controller agent (every 30 s) and inbox agent (every 10 s, idle until configured)"
-for job in ctl inbox; do
+echo "== Carry-on tmux.app: starts tmux at login with Documents access (macOS asks once)"
+step rm -rf "$CO/Carry-on tmux.app"
+step osacompile -o "$CO/Carry-on tmux.app" -e 'do shell script quoted form of (POSIX path of (path to home folder) & ".carry-on/libexec/tmux-server.sh")'
+
+echo "== controller agent (every 30 s), inbox agent (every 10 s, idle until configured), tmux at login"
+for job in ctl inbox tmux; do
   dest="$HOME/Library/LaunchAgents/local.carry-on.$job.plist"
   sed "s|__HOME__|$HOME|g" "launchd/local.carry-on.$job.plist" > "$TMP/$job.plist"
   step launchctl bootout "gui/$(id -u)" "$dest" 2>/dev/null || true

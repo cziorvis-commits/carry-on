@@ -112,6 +112,8 @@ Send a task from your phone, and the Mac starts a Claude Code session on it the 
 4. Control commands are the same as the SSH ones: `status`, `pause`, `resume`, `timer 45`, `keep 120`, `off`, `keepgoing`, `sleep`, `run <project>`. Replies go to `NTFY_TOPIC`, so subscribe to it in the ntfy app.
 5. Test from the Mac: `carry-on send control status`, or `carry-on send ideas "$(printf 'myproject\nfix the flaky test')"`.
 
+**macOS folder access.** A tmux started by a background job can't open folders in Documents, and macOS shows no prompt, so sessions there hang. The installer adds `Carry-on tmux.app`, which starts tmux at login. Allow it once in System Settings › Privacy & Security › Files & Folders (Documents Folder), or add it under Full Disk Access.
+
 **Message format.** The first line is `<time> <nonce> <signature>`, where time is Unix seconds or `yyyyMMddHHmmss` local time (Shortcuts can't make Unix time), and the rest is the payload. For ideas, the payload is the project name, then the prompt on the following lines. For control, it is one command.
 The signature is the SHA-256 hex of these six lines joined by newlines: the secret, the topic name, the time exactly as sent, the nonce, the payload, then the secret again. There is no trailing newline.
 The Mac ignores anything unsigned, older than 10 min (control) or 24 h (ideas) by ntfy's clock, or with a nonce it has already seen.

@@ -23,8 +23,9 @@ fi
 step "${SUDO[@]}" /usr/bin/pmset -a disablesleep 0
 step launchctl bootout "gui/$(id -u)/local.carry-on.ctl"
 step launchctl bootout "gui/$(id -u)/local.carry-on.inbox"
+step launchctl bootout "gui/$(id -u)/local.carry-on.tmux"
 step "${SUDO[@]}" launchctl bootout system/local.carry-on.watchdog
-step rm -f "$HOME/Library/LaunchAgents/local.carry-on.ctl.plist" "$HOME/Library/LaunchAgents/local.carry-on.inbox.plist"
+step rm -f "$HOME/Library/LaunchAgents/local.carry-on.ctl.plist" "$HOME/Library/LaunchAgents/local.carry-on.inbox.plist" "$HOME/Library/LaunchAgents/local.carry-on.tmux.plist"
 step "${SUDO[@]}" rm -f /Library/LaunchDaemons/local.carry-on.watchdog.plist /etc/sudoers.d/carry-on /var/run/carry-on.booted
 step "${SUDO[@]}" rm -rf /usr/local/libexec/carry-on
 step rm -rf "$HOME/.carry-on" "$HOME/.config/carry-on"
