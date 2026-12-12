@@ -205,6 +205,7 @@ check "idea on battery at 30% is queued, not started" '[ ! -e $F/tmux_log ] && [
 ireset; msg m8 ideas 5 "../etc
 evil"; inbox
 check "idea with bad project name rejected" '[ -z "$(ls $CARRY_ON_HOME/queue)" ] && [ ! -e $F/tmux_log ]'
+check "project names match regardless of case" '[ "$(CARRY_ON_PROJECTS=$W/projects bash -c ". $R/libexec/common.sh; project_dir Proj")" = "$W/proj" ]'
 ireset; msg m9 ctl 5 "run ../../x"; inbox
 check "signed but disallowed control does nothing" '[ ! -e $F/tmux_log ]'
 reset; printf 'NTFY_IDEAS_TOPIC=ideas\nNTFY_CONTROL_TOPIC=ctl\nINBOX_SECRET=short\n' > "$CARRY_ON_CONFIG"; rm -f "$F/polls"; inbox

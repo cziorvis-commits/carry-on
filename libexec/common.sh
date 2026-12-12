@@ -77,7 +77,8 @@ alert_once() {
 project_dir() {
   local d
   [[ $1 =~ ^[A-Za-z0-9_-]+$ ]] || return 1
-  d=$(awk -F' *= *' -v n="$1" '$1 == n { print $2; exit }' "$PROJECTS" 2>/dev/null)
+  # case-insensitive: phone keyboards capitalise the first letter
+  d=$(awk -F' *= *' -v n="$1" 'tolower($1) == tolower(n) { print $2; exit }' "$PROJECTS" 2>/dev/null)
   d=${d/#\~/$HOME}
   [ -n "$d" ] && [ -d "$d" ] && echo "$d"
 }
