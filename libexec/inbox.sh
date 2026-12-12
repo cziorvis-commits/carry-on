@@ -29,7 +29,11 @@ verify() {   # topic, ntfy time, body; sets PAYLOAD and NONCE
   if [ ${#ts} -eq 14 ]; then tsec=$(date -j -f %Y%m%d%H%M%S "$ts" +%s 2>/dev/null) || return 1; fi
   [ $((tsec > rtime ? tsec - rtime : rtime - tsec)) -le 86400 ] || return 1
   grep -q " $NONCE\$" "$seen" 2>/dev/null && return 1
-  [ "$(inbox_sig "$topic" "$ts" "$NONCE" "$PAYLOAD")" = "$sig" ] || return 1
+  # ntfy trims trailing whitespace after the phone has signed, and iPhone keyboards often leave a space.
+  # ponytail: only one trailing space or newline is recovered; longer runs still fail.
+  local s ok=""
+  for s in "" " " $'\n'; do [ "$(inbox_sig "$topic" "$ts" "$NONCE" "$PAYLOAD$s")" = "$sig" ] && { ok=1; break; }; done
+  [ -n "$ok" ] || return 1
   echo "$rtime $NONCE" >> "$seen"
 }
 
@@ -72,8 +76,9 @@ while read -r id topic rtime b64; do
     out=$(SSH_ORIGINAL_COMMAND="$PAYLOAD" "$LIB/cmd.sh" 2>&1)
     [ "$PAYLOAD" = sleep ] || notify "$out"
   else
-    project=$(head -n 1 <<< "$PAYLOAD"); prompt=$(tail -n +2 <<< "$PAYLOAD")
+    project=$(head -n 1 <<< "$PAYLOAD" | tr -d '[:space:]'); prompt=$(tail -n +2 <<< "$PAYLOAD")
     if [[ ! $project =~ ^[A-Za-z0-9_-]+$ ]] || [ -z "$prompt" ]; then notify "Idea rejected: first line must be a project name, then the prompt"; continue; fi
+    project_dir "$project" > /dev/null || { notify "Idea rejected: '$project' is not in your projects list"; continue; }
     printf '%s\n%s\n' "$project" "$prompt" > "$CO/queue/$t-$NONCE"
     log "inbox: idea queued for $project"
     start_next || notify "Idea for $project queued: $WHY"

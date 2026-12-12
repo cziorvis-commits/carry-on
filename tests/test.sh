@@ -167,7 +167,8 @@ iconf() { printf 'NTFY_IDEAS_TOPIC=ideas\nNTFY_CONTROL_TOPIC=ctl\nINBOX_SECRET=%
 msg() {   # id topic age_s payload [nonce] [secret]; TS overrides the phone timestamp
   local ts=${TS:-$(date +%s)} n=${5:-n$RANDOM$RANDOM} sig
   sig=$(printf '%s\n%s\n%s\n%s\n%s\n%s' "${6:-$SECRET}" "$2" "$ts" "$n" "$4" "${6:-$SECRET}" | shasum -a 256 | cut -d' ' -f1)
-  jq -nc --arg id "$1" --arg t "$2" --argjson time $(($(date +%s) - $3)) --arg m "$(printf '%s %s %s\n%s' "$ts" "$n" "$sig" "$4")" \
+  local p=$4; [ "${7:-}" = trim ] && p=${p%" "}
+  jq -nc --arg id "$1" --arg t "$2" --argjson time $(($(date +%s) - $3)) --arg m "$(printf '%s %s %s\n%s' "$ts" "$n" "$sig" "$p")" \
     '{event: "message", id: $id, topic: $t, time: $time, message: $m}' >> "$F/ntfy"
 }
 inbox() { bash "$R/libexec/inbox.sh"; : > "$F/ntfy"; }
@@ -206,6 +207,12 @@ ireset; msg m8 ideas 5 "../etc
 evil"; inbox
 check "idea with bad project name rejected" '[ -z "$(ls $CARRY_ON_HOME/queue)" ] && [ ! -e $F/tmux_log ]'
 check "project names match regardless of case" '[ "$(CARRY_ON_PROJECTS=$W/projects bash -c ". $R/libexec/common.sh; project_dir Proj")" = "$W/proj" ]'
+ireset; msg m10 ideas 5 "Proj
+fix it " "" "" trim; inbox
+check "idea signed with a trailing space ntfy trimmed is accepted" 'grep -q "keys idea-1: fix it" $F/tmux_log'
+ireset; msg m11 ideas 5 "nosuch
+do it"; inbox
+check "idea for an unknown project rejected, not queued" '[ -z "$(ls $CARRY_ON_HOME/queue)" ] && [ ! -e $F/tmux_log ]'
 ireset; msg m9 ctl 5 "run ../../x"; inbox
 check "signed but disallowed control does nothing" '[ ! -e $F/tmux_log ]'
 reset; printf 'NTFY_IDEAS_TOPIC=ideas\nNTFY_CONTROL_TOPIC=ctl\nINBOX_SECRET=short\n' > "$CARRY_ON_CONFIG"; rm -f "$F/polls"; inbox
