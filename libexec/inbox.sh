@@ -54,7 +54,9 @@ start_next() {
 }
 
 auth=(); [ -n "$NTFY_TOKEN" ] && auth=(-H "Authorization: Bearer $NTFY_TOKEN")
-since=$(cat "$last" 2>/dev/null); [ -n "$since" ] || since=$t   # first run: only new messages
+since=$(cat "$last" 2>/dev/null)
+# First run: start from now, and remember it, so nothing posted between polls is skipped.
+[ -n "$since" ] || { since=$t; echo "$t" > "$last"; }
 msgs=$(curl -fsS -m 20 "${auth[@]}" "$NTFY_SERVER/$NTFY_IDEAS_TOPIC,$NTFY_CONTROL_TOPIC/json?poll=1&since=$since") || msgs=
 
 while read -r id topic rtime b64; do

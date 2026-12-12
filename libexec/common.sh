@@ -52,7 +52,9 @@ notify() {
   local auth=()
   [ -n "$NTFY_TOPIC" ] || return 0
   [ -n "$NTFY_TOKEN" ] && auth=(-H "Authorization: Bearer $NTFY_TOKEN")
-  curl -fsS -m 10 "${auth[@]}" -H "Title: Carry-on" -d "$1" "$NTFY_SERVER/$NTFY_TOPIC" >/dev/null 2>&1 &
+  # Not backgrounded: launchd kills a job's leftover processes when it exits, which dropped alerts.
+  curl -fsS -m 8 "${auth[@]}" -H "Title: Carry-on" -d "$1" "$NTFY_SERVER/$NTFY_TOPIC" >/dev/null 2>&1
+  return 0
 }
 
 # alert TYPE MESSAGE: log, and notify at most once per type every ALERT_GAP_S.

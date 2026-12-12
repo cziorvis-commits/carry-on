@@ -175,6 +175,9 @@ ireset() { reset; iconf; rm -f "$F/polls" "$F/tmux_log" "$F/tmux_ls"; : > "$F/nt
 
 ireset; inbox
 check "inbox first poll asks only for new messages" 'grep -q "since=[0-9]\{10\}\$" $F/polls'
+rm -f "$F/polls"; inbox
+check "inbox remembers its start time before any message arrives" 'grep -q "^[0-9]\{10\}$" $CARRY_ON_HOME/inbox_last'
+
 msg m1 ctl 5 "timer 45" nonce0001; inbox
 check "signed control 'timer 45' runs" '[ "$(cat $CARRY_ON_HOME/idle_minutes)" = 45 ] && [ "$(cat $CARRY_ON_HOME/inbox_last)" = m1 ]'
 rm -f "$CARRY_ON_HOME/idle_minutes"; msg m2 ctl 5 "timer 45" nonce0001; inbox
