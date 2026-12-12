@@ -10,6 +10,16 @@ SETTINGS="$HOME/.claude/settings.json"
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 
 step() { echo "+ $*"; [ "$DRY" = 1 ] || "$@"; }
+# No terminal (e.g. started from an app or Claude Code's ! prompt): ask for the password in a macOS dialog.
+SUDO=(sudo)
+if ! [ -t 0 ] && [ -z "${SUDO_ASKPASS:-}" ]; then
+  export SUDO_ASKPASS="$TMP/askpass"
+  cat > "$SUDO_ASKPASS" <<'AP'
+#!/bin/sh
+exec osascript -e 'text returned of (display dialog "Carry-on needs your password to change system settings (sudo rule, watchdog)." default answer "" with hidden answer with title "Carry-on" with icon caution)'
+AP
+  chmod 700 "$SUDO_ASKPASS"; SUDO=(sudo -A)
+fi
 die() { echo "install: $*" >&2; exit 1; }
 
 [ "$(uname -s)" = Darwin ] || die "macOS only"
@@ -36,16 +46,16 @@ echo "== sudoers rule (exactly two commands, checked with visudo first)"
 echo "$U ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0" > "$TMP/sudoers"
 cat "$TMP/sudoers"
 /usr/sbin/visudo -cf "$TMP/sudoers" || die "sudoers rule failed visudo check"
-step sudo install -m 440 -o root -g wheel "$TMP/sudoers" /etc/sudoers.d/carry-on
+step "${SUDO[@]}" install -m 440 -o root -g wheel "$TMP/sudoers" /etc/sudoers.d/carry-on
 
 echo "== root watchdog (root:wheel, outside your home folder)"
 sed "s|__HOME__|$HOME|g" launchd/local.carry-on.watchdog.plist > "$TMP/watchdog.plist"
-step sudo install -d -m 755 -o root -g wheel "$ROOTDIR"
-step sudo install -m 755 -o root -g wheel root/watchdog.sh "$ROOTDIR/watchdog.sh"
-step sudo launchctl bootout system "$DAEMON" 2>/dev/null || true
-step sudo install -m 644 -o root -g wheel "$TMP/watchdog.plist" "$DAEMON"
-step sudo touch /var/run/carry-on.booted   # this is an install, not a boot
-step sudo launchctl bootstrap system "$DAEMON"
+step "${SUDO[@]}" install -d -m 755 -o root -g wheel "$ROOTDIR"
+step "${SUDO[@]}" install -m 755 -o root -g wheel root/watchdog.sh "$ROOTDIR/watchdog.sh"
+step "${SUDO[@]}" launchctl bootout system "$DAEMON" 2>/dev/null || true
+step "${SUDO[@]}" install -m 644 -o root -g wheel "$TMP/watchdog.plist" "$DAEMON"
+step "${SUDO[@]}" touch /var/run/carry-on.booted   # this is an install, not a boot
+step "${SUDO[@]}" launchctl bootstrap system "$DAEMON"
 
 echo "== controller agent (every 30 s) and inbox agent (every 10 s, idle until configured)"
 for job in ctl inbox; do
