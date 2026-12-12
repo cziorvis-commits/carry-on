@@ -2,9 +2,35 @@
 
 Close the lid and carry on: run and steer Claude Code from your phone.
 
-Your MacBook stays awake with the lid closed only while Claude Code is working, then goes back to sleep on its own.
-You follow and approve the session from the Claude app on your phone. It is plain shell scripts, one launchd agent, one root watchdog and Claude Code hooks.
-Not affiliated with Anthropic. Apple Silicon, macOS 13 or later, Claude Code 2.1.51 or later.
+**Carry-on keeps a MacBook awake with the lid closed only while Claude Code is working, then lets it sleep again on its own.**
+You follow the session, approve permission prompts and start new tasks from your iPhone through Claude Code's Remote Control.
+It needs no external display, no paid app and no open ports. It is plain shell scripts you can read in 10 minutes, plus one launchd agent, one root watchdog and Claude Code hooks.
+
+- Lid-closed keep-awake that turns itself off when Claude goes idle, even on battery (`pmset disablesleep`, which works where `caffeinate` doesn't once the lid is shut)
+- A root watchdog that always restores sleep: at boot, when the controller dies, and on serious thermal pressure
+- Heat and battery cut-offs: battery-temperature alerts, auto-pause of Claude's tool calls when hot, forced sleep when critical
+- Remote Control switched on for every local Claude Code session, plus always-on `claude remote-control` servers
+- An iPhone idea inbox and Shortcuts buttons over ntfy or SSH, with signed messages
+- Auto-continue after Claude usage limits, and alerts for branches from Claude Code on the web
+
+Not affiliated with Anthropic. Apple Silicon, macOS 13 or later, Claude Code 2.1.51 or later. MIT licensed.
+
+## FAQ
+
+**How do I keep my MacBook awake with the lid closed while Claude Code runs?**
+Install Carry-on. Claude Code hooks report when a session is busy, waiting for your approval or idle. A controller turns lid-closed sleep off only during that time, and for 10 minutes after the last session goes idle.
+
+**Why not just use `caffeinate` or Amphetamine?**
+`caffeinate` only blocks idle sleep, so a MacBook still sleeps when you shut the lid without an external display. General keep-awake apps don't know when Claude Code has finished. They either sleep mid-task or keep a closed Mac awake in your bag. Carry-on follows Claude's actual state and always falls back to normal sleep.
+
+**Can I approve Claude Code prompts from my phone?**
+Yes. Carry-on turns on Claude Code's Remote Control for every session. Open the Claude app, tap Code, then pick the session to approve prompts and send follow-ups. The Mac stays awake while a prompt waits for you, for up to 30 minutes.
+
+**Is it safe to leave a closed MacBook running?**
+Every failure path ends in normal sleep. The watchdog restores sleep at boot, when the controller stops, and on serious thermal pressure. Battery temperature, low charge and an approval left unanswered too long all release it. Keep the Mac on a hard surface, not in a bag.
+
+**How is it different from Lidnight, ClamDown or Sleepless?**
+Those focus on keeping the Mac awake. Carry-on focuses on the phone workflow for Claude Code: an idea inbox, Shortcuts buttons with nothing extra to install, a heat pause that holds Claude's tool calls, and auto-continue after usage limits. Everything is readable shell scripts.
 
 ## How it works
 
@@ -125,4 +151,3 @@ Make a "New idea" button (Choose from List of projects, Ask for the prompt, payl
 Token and cost tracking, which the plan leaves out for now. Fan control, which needs a root helper (see ClamDown) if heat keeps triggering pauses.
 Alert action buttons were left out on purpose: they would put the ntfy token inside alert messages.
 
-MIT licensed.
