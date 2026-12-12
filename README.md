@@ -112,19 +112,13 @@ Send a task from your phone, and the Mac starts a Claude Code session on it the 
 4. Control commands are the same as the SSH ones: `status`, `pause`, `resume`, `timer 45`, `keep 120`, `off`, `keepgoing`, `sleep`, `run <project>`. Replies go to `NTFY_TOPIC`, so subscribe to it in the ntfy app.
 5. Test from the Mac: `carry-on send control status`, or `carry-on send ideas "$(printf 'myproject\nfix the flaky test')"`.
 
-**Message format.** The first line is `<unix time> <nonce> <signature>`, and the rest is the payload. For ideas, the payload is the project name, then the prompt on the following lines. For control, it is one command.
-The signature is the SHA-256 hex of these six lines joined by newlines: the secret, the topic name, the unix time, the nonce, the payload, then the secret again. There is no trailing newline.
+**Message format.** The first line is `<time> <nonce> <signature>`, where time is Unix seconds or `yyyyMMddHHmmss` local time (Shortcuts can't make Unix time), and the rest is the payload. For ideas, the payload is the project name, then the prompt on the following lines. For control, it is one command.
+The signature is the SHA-256 hex of these six lines joined by newlines: the secret, the topic name, the time exactly as sent, the nonce, the payload, then the secret again. There is no trailing newline.
 The Mac ignores anything unsigned, older than 10 min (control) or 24 h (ideas) by ntfy's clock, or with a nonce it has already seen.
 
-**Phone Shortcut "Carry-on send"** (other shortcuts call it with a topic and a payload):
-1. Get the topic and the payload from the input (a Dictionary, or two Ask for Input steps).
-2. Time: Get Time Between Dates, from `1970-01-01T00:00:00Z` to Current Date, in Seconds. Round it. Being off by a time zone is fine.
-3. Nonce: Random Number between 10000000 and 99999999.
-4. Text with six lines: secret, topic, time, nonce, payload, secret. Then Generate Hash, SHA256.
-5. Text: `time nonce hash`, a new line, then the payload.
-6. Get Contents of URL: POST `https://ntfy.sh/<topic>`, header `Authorization: Bearer <token>` if you use one, Request Body: File set to that Text.
+**Phone Shortcuts, ready-made.** Run `shortcuts/make-shortcuts.sh` on the Mac. It writes signed Status, Pause, Resume, Keep Awake, Sleep and Idea Shortcuts, built from your config, to `~/.carry-on/shortcuts/`. They contain your secret, so they never go in the repo. Open each one to add it; iCloud syncs them to the iPhone. The first run asks to connect to ntfy.sh: choose Always Allow. Put them on the Home Screen or ask Siri.
 
-Make a "New idea" button (Choose from List of projects, Ask for the prompt, payload `project⏎prompt`) and one button per control command, then add them to the Home Screen. Each one also works with Siri.
+To build one by hand: Text with Current Date formatted as `yyyyMMddHHmmss`; Random Number 10000000–99999999; Text with the six signing lines, then Generate Hash SHA256 on that Text; Text `time nonce hash`, a new line, the payload; Get Contents of URL, POST `https://ntfy.sh/<topic>`, Request Body File set to that Text.
 
 **Privacy.** Idea prompts pass through the ntfy server, and on ntfy.sh any topic that isn't reserved can be read by anyone who knows its name. Use long random names, reserve the topics with a token, or self-host ntfy. Replies and alerts contain only states and numbers.
 

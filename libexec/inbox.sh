@@ -18,14 +18,16 @@ t=$(now)
 # ntfy's own receive time decides freshness, so a phone clock or time-zone slip can't break it.
 # The phone's timestamp only bounds replays, together with the nonce list kept for 3 days.
 verify() {   # topic, ntfy time, body; sets PAYLOAD and NONCE
-  local topic=$1 rtime=$2 head ts sig max=600
+  local topic=$1 rtime=$2 head ts tsec sig max=600
   head=$(head -n 1 <<< "$3"); PAYLOAD=$(tail -n +2 <<< "$3")
   read -r ts NONCE sig <<< "$head"
   sig=$(tr 'A-F' 'a-f' <<< "$sig")   # Shortcuts may give upper-case hex
-  [[ $ts =~ ^[0-9]{9,11}$ && $NONCE =~ ^[A-Za-z0-9]{8,64}$ && $sig =~ ^[0-9a-f]{64}$ ]] || return 1
+  [[ $ts =~ ^([0-9]{9,11}|[0-9]{14})$ && $NONCE =~ ^[A-Za-z0-9]{8,64}$ && $sig =~ ^[0-9a-f]{64}$ ]] || return 1
   [ "$topic" = "$NTFY_IDEAS_TOPIC" ] && max=86400
   [ $((t - rtime)) -le "$max" ] || { log "inbox: dropped stale message on $topic"; return 1; }
-  [ $((ts > rtime ? ts - rtime : rtime - ts)) -le 86400 ] || return 1
+  tsec=$ts   # Shortcuts can't do Unix time, so they send yyyyMMddHHmmss in the phone's local time
+  if [ ${#ts} -eq 14 ]; then tsec=$(date -j -f %Y%m%d%H%M%S "$ts" +%s 2>/dev/null) || return 1; fi
+  [ $((tsec > rtime ? tsec - rtime : rtime - tsec)) -le 86400 ] || return 1
   grep -q " $NONCE\$" "$seen" 2>/dev/null && return 1
   [ "$(inbox_sig "$topic" "$ts" "$NONCE" "$PAYLOAD")" = "$sig" ] || return 1
   echo "$rtime $NONCE" >> "$seen"

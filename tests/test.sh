@@ -164,10 +164,10 @@ chmod +x "$F/bin/curl" "$F/bin/tmux"
 SECRET=$(printf 'k%.0s' {1..40}); mkdir -p "$W/proj"; echo "proj = $W/proj" > "$W/projects"
 export CARRY_ON_PROJECTS="$W/projects" CO_TYPE_DELAY=0
 iconf() { printf 'NTFY_IDEAS_TOPIC=ideas\nNTFY_CONTROL_TOPIC=ctl\nINBOX_SECRET=%s\n' "$SECRET" > "$CARRY_ON_CONFIG"; }
-msg() {   # id topic age_s payload [nonce] [secret]
-  local ts=$(date +%s) n=${5:-n$RANDOM$RANDOM} sig
+msg() {   # id topic age_s payload [nonce] [secret]; TS overrides the phone timestamp
+  local ts=${TS:-$(date +%s)} n=${5:-n$RANDOM$RANDOM} sig
   sig=$(printf '%s\n%s\n%s\n%s\n%s\n%s' "${6:-$SECRET}" "$2" "$ts" "$n" "$4" "${6:-$SECRET}" | shasum -a 256 | cut -d' ' -f1)
-  jq -nc --arg id "$1" --arg t "$2" --argjson time $((ts - $3)) --arg m "$(printf '%s %s %s\n%s' "$ts" "$n" "$sig" "$4")" \
+  jq -nc --arg id "$1" --arg t "$2" --argjson time $(($(date +%s) - $3)) --arg m "$(printf '%s %s %s\n%s' "$ts" "$n" "$sig" "$4")" \
     '{event: "message", id: $id, topic: $t, time: $time, message: $m}' >> "$F/ntfy"
 }
 inbox() { bash "$R/libexec/inbox.sh"; : > "$F/ntfy"; }
@@ -184,6 +184,10 @@ rm -f "$CARRY_ON_HOME/idle_minutes"; msg m2 ctl 5 "timer 45" nonce0001; inbox
 check "replayed nonce rejected" '[ ! -e $CARRY_ON_HOME/idle_minutes ]'
 msg m3 ctl 5 "timer 45" "" wrongsecretwrongsecretwrongsecret00; inbox
 check "wrong secret rejected" '[ ! -e $CARRY_ON_HOME/idle_minutes ]'
+TS=$(date +%Y%m%d%H%M%S) msg m4a ctl 5 "timer 46"; inbox
+check "Shortcuts-style yyyyMMddHHmmss timestamp accepted" '[ "$(cat $CARRY_ON_HOME/idle_minutes)" = 46 ]'
+rm -f "$CARRY_ON_HOME/idle_minutes"; TS=20200101000000 msg m4b ctl 5 "timer 46"; inbox
+check "old yyyyMMddHHmmss timestamp rejected" '[ ! -e $CARRY_ON_HOME/idle_minutes ]'
 msg m4 ctl 1200 "timer 45"; inbox
 check "control 20 min old dropped" '[ ! -e $CARRY_ON_HOME/idle_minutes ]'
 msg m5 ideas 5 "proj
